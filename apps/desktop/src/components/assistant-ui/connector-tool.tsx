@@ -375,7 +375,7 @@ export function ConnectorOffer({ owner, request }: ConnectorOfferProps) {
                 title: connectorTitle(target.name)
               }}
               key={target.name}
-              meta={meta}
+              status={meta}
               tone={tone}
             />
           )

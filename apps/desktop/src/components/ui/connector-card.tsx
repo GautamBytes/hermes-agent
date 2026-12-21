@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { SCAFFOLD_META_CLASS, ScaffoldRow } from '@/components/chat/scaffold-row'
+import { SCAFFOLD_META_CLASS, ScaffoldRow, WORK_STATUS_SUCCESS_CLASS } from '@/components/chat/scaffold-row'
 import { WIDGET_SHELL_CLASS } from '@/components/chat/widget-shell'
 import { Button } from '@/components/ui/button'
 import { ConnectorLogo, type ConnectorLogoSubject } from '@/components/ui/connector-logo'
@@ -93,11 +93,15 @@ export function ConnectorRow({ action, connector, cue, mark, markLabel }: Connec
 
 export function ConnectorSummary({
   connector,
-  meta,
+  detail,
+  status,
   tone
 }: {
   connector: ConnectorLogoSubject
-  meta?: string
+  /** Optional words after the status, e.g. a tool count. Never colored. */
+  detail?: string
+  /** The one status word the row says, e.g. `Connected`. */
+  status?: string
   tone?: 'ok'
 }) {
   // Apply opacity to rows, not a shared container: it would create a stacking context for every sibling.
@@ -108,7 +112,18 @@ export function ConnectorSummary({
         <span className="truncate text-[length:var(--conversation-tool-font-size)] text-(--ui-text-primary)">
           {connector.title || connector.name}
         </span>
-        {meta ? <span className={cn(SCAFFOLD_META_CLASS, tone === 'ok' && 'text-ds-success')}>{meta}</span> : null}
+        {status ? (
+          <>
+            <span className={SCAFFOLD_META_CLASS}> · </span>
+            <span className={cn(SCAFFOLD_META_CLASS, tone === 'ok' && WORK_STATUS_SUCCESS_CLASS)}>{status}</span>
+          </>
+        ) : null}
+        {detail ? (
+          <>
+            <span className={SCAFFOLD_META_CLASS}> · </span>
+            <span className={SCAFFOLD_META_CLASS}>{detail}</span>
+          </>
+        ) : null}
       </ScaffoldRow>
     </div>
   )
