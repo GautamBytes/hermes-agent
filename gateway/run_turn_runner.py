@@ -555,6 +555,15 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         key = str(getattr(notice, "key", "") or "")
         if key == "credits.window_limit" or key.startswith("credits.window."):
             return
+        if key.startswith("startup-warning."):
+            from gateway.run_status_filter import is_dm_chat_type, status_chat_type
+            if not is_dm_chat_type(status_chat_type(self._ctx.source)):
+                # Operator notices stay out of shared chats; re-keep for the next DM/CLI/Desktop turn (#173348).
+                text = str(getattr(notice, "text", "") or "").strip()
+                if text:
+                    from hermes_cli.left_core_migration import keep_startup_notice
+                    keep_startup_notice(text)
+                return
         diagnostic = is_diagnostic_notice(notice)
         def present():
             try:
@@ -671,8 +680,13 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         agent.stream_delta_callback = stream_delta_cb
         agent.interim_assistant_callback = interim_assistant_cb if want_interim_messages else None
         from gateway.run_turn_progress import local_viewer_turn
+        from gateway.run_status_filter import is_dm_chat_type, status_chat_type
+        is_local_viewer = local_viewer_turn(self)
         agent.status_callback, agent.notice_callback = ctx._status_callback_sync, (
-            self._local_notice_callback_sync if local_viewer_turn(self) else self._notice_callback_sync)
+            self._local_notice_callback_sync if is_local_viewer else self._notice_callback_sync)
+        # Operator startup notices (plugin auto-updates, migrations) must not be claimed or posted in
+        # shared/group chats; leave them kept for the next private DM, CLI, or local viewer turn (#173348).
+        agent._allow_kept_startup_notices = is_local_viewer or is_dm_chat_type(status_chat_type(ctx.source))
         agent.reasoning_callback = None  # per turn: a reused agent never keeps an earlier API turn's sink
         if self._approval_owner is not None:
             from gateway.session_api_turn import api_execution, wire_api_observers

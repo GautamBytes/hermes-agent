@@ -20,13 +20,17 @@ logger = logging.getLogger("run_agent")
 
 def deliver_kept_startup_notices(agent) -> None:
     """Hand *agent*'s turn the notices a migration kept for the home (a gateway start, a CLI resolution, an
-    agent's own start, in any process) when someone sees them: the CLI's print sink or a driver's
-    ``notice_callback``. A cron run, subagent, curator, kanban worker or background fork leaves them in the
-    home for the next such turn: claiming them there would drop them."""
+    agent's own start, in any process) when the operator sees them: the CLI's print sink or a private
+    DM / local viewer's ``notice_callback``. A cron run, subagent, curator, kanban worker, background
+    fork, or shared group chat leaves them in the home for the next such turn: claiming them there
+    would drop them or leak operator-only details into a group (#173348)."""
     from agent.agent_init_plugin_deps import warn_dependency_blocked_plugins
     from agent.side_question_lease import is_unattended_turn
-    watched = not (getattr(agent, "suppress_status_output", False) or is_unattended_turn(agent)) and (
-        (getattr(agent, "platform", None) or "cli") == "cli" or bool(getattr(agent, "notice_callback", None)))
+    watched = (
+        bool(getattr(agent, "_allow_kept_startup_notices", True))
+        and not (getattr(agent, "suppress_status_output", False) or is_unattended_turn(agent))
+        and ((getattr(agent, "platform", None) or "cli") == "cli" or bool(getattr(agent, "notice_callback", None)))
+    )
     # Decided here, not at init: a gateway hygiene agent gets its platform and a background-review fork
     # its _persist_disabled after construction, so at init they look like the user's chat agent.
     warn_dependency_blocked_plugins(say=(lambda message: agent._emit_startup_warning(message)) if watched else None)

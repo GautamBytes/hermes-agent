@@ -62,9 +62,14 @@ def is_terminal_failure_status(message: Any) -> bool:
     return isinstance(message, TerminalFailureText)
 
 
+def is_dm_chat_type(chat_type: Any) -> bool:
+    """True when ``chat_type`` is a private DM (or unclassified ``""``), False for shared chats."""
+    kind = str(getattr(chat_type, "value", chat_type) or "").strip().lower()
+    return kind in _DM_CHAT_TYPES
+
+
 def hidden_outside_dm(chat_type: Any, message: str) -> bool:
     """True when ``message`` is a DM-only status and ``chat_type`` is not a DM."""
-    kind = str(getattr(chat_type, "value", chat_type) or "").strip().lower()
-    if kind in _DM_CHAT_TYPES:
+    if is_dm_chat_type(chat_type):
         return False
     return any(pattern.fullmatch(message) for pattern in _DM_ONLY_STATUS_RES)
