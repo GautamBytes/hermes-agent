@@ -23,6 +23,60 @@ export function normalizeWhatsAppId(value) {
   return String(value).replace(/:\d+(?=@)/, '').replace(/:\d+$/, '');
 }
 
+/**
+ * Resolve a WhatsApp sender JID to the canonical identity Python sees: prefer Baileys v7's
+ * phone twin (`participantAlt` / `remoteJidAlt`), else resolve `@lid` through `lidToPhone`,
+ * else return the normalized raw JID (#63415, #72529, #174744).
+ */
+export function resolveWhatsAppSenderId(rawSenderId, altSenderId = '', lidToPhone = null) {
+  const normalizedAlt = normalizeWhatsAppId(altSenderId);
+  if (normalizedAlt.endsWith('@s.whatsapp.net')) {
+    return normalizedAlt;
+  }
+  const normalizedRaw = normalizeWhatsAppId(rawSenderId);
+  if (normalizedRaw.endsWith('@lid') && lidToPhone) {
+    const lidUser = normalizedRaw.replace(/@.*/, '');
+    const mappedPhone = lidToPhone[lidUser];
+    if (mappedPhone) {
+      const cleanPhone = String(mappedPhone).trim().replace(/@.*/, '').replace(/^\+/, '');
+      if (cleanPhone) return `${cleanPhone}@s.whatsapp.net`;
+    }
+  }
+  return normalizedRaw;
+}
+
+/**
+ * Resolve the voter's canonical senderId for a poll update from either `messages.upsert`
+ * (explicit `senderId` already resolved from `msg.key`) or `messages.update` (where only
+ * `key` / `pollUpdateMessageKey` and `lidToPhone` are available). Ensures a LID-addressed
+ * DM vote carries the same `<phone>@s.whatsapp.net` senderId as typed messages (#174744).
+ */
+export function resolvePollUpdateSenderId({ key, update, senderId = '', lidToPhone = null } = {}) {
+  if (senderId) {
+    return resolveWhatsAppSenderId(senderId, '', lidToPhone);
+  }
+  const voteKey = update?.pollUpdates?.[0]?.pollUpdateMessageKey;
+  const chatId = normalizeWhatsAppId(key?.remoteJid || voteKey?.remoteJid || '');
+  const isGroup = chatId.endsWith('@g.us');
+  if (isGroup) {
+    const hasVoteParticipant = Boolean(voteKey?.participant);
+    const rawSender = hasVoteParticipant
+      ? voteKey.participant
+      : (key?.participant || chatId);
+    const altSender = hasVoteParticipant
+      ? (voteKey.participantAlt || '')
+      : (key?.participantAlt || '');
+    return resolveWhatsAppSenderId(rawSender, altSender, lidToPhone);
+  }
+  const rawSender = voteKey?.participant || key?.participant || chatId;
+  const altSender = voteKey?.participantAlt
+    || voteKey?.remoteJidAlt
+    || key?.participantAlt
+    || key?.remoteJidAlt
+    || '';
+  return resolveWhatsAppSenderId(rawSender, altSender, lidToPhone);
+}
+
 function unwrapMessageEnvelopes(content) {
   let cur = content;
   // Envelopes nest (ephemeral wrapping viewOnce wrapping the payload); peel

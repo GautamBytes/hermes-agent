@@ -60,6 +60,8 @@ import {
   parseWaVersionOverride,
   pollCreationMessageFromPayload,
   pollUpdateForAggregation,
+  resolvePollUpdateSenderId,
+  resolveWhatsAppSenderId,
   writeJsonLine,
 } from './bridge_helpers.js';
 
@@ -274,16 +276,25 @@ function emitDebugEvent(payload) {
 
 mkdirSync(SESSION_DIR, { recursive: true });
 
-// Build LID → phone reverse map from session files (lid-mapping-{phone}.json)
+// Build LID → phone reverse map from session files (lid-mapping-{phone}.json
+// and lid-mapping-{lid}_reverse.json).
 function buildLidMap() {
   const map = {};
   try {
     for (const f of readdirSync(SESSION_DIR)) {
       const m = f.match(/^lid-mapping-(\d+)\.json$/);
-      if (!m) continue;
-      const phone = m[1];
-      const lid = JSON.parse(readFileSync(path.join(SESSION_DIR, f), 'utf8'));
-      if (lid) map[String(lid)] = phone;
+      if (m) {
+        const phone = m[1];
+        const lid = JSON.parse(readFileSync(path.join(SESSION_DIR, f), 'utf8'));
+        if (lid) map[String(lid)] = phone;
+        continue;
+      }
+      const rev = f.match(/^lid-mapping-(\d+)_reverse\.json$/);
+      if (rev) {
+        const lid = rev[1];
+        const phone = JSON.parse(readFileSync(path.join(SESSION_DIR, f), 'utf8'));
+        if (phone) map[lid] = String(phone).replace(/@.*/, '');
+      }
     }
   } catch {}
   return map;
@@ -350,13 +361,14 @@ function logPollUpdateDiagnostic({ sourcePath, pollId, pollCreation, pollUpdates
   } catch {}
 }
 
-function enqueuePollUpdateEvent({ key, update, selectedOptions, aggregation }) {
+function enqueuePollUpdateEvent({ key, update, selectedOptions, aggregation, senderId: explicitSenderId = '' }) {
   const chatId = normalizeWhatsAppId(key?.remoteJid || update?.pollUpdates?.[0]?.pollUpdateMessageKey?.remoteJid || '');
-  const senderId = normalizeWhatsAppId(
-    key?.participant
-    || update?.pollUpdates?.[0]?.pollUpdateMessageKey?.participant
-    || chatId
-  );
+  const senderId = resolvePollUpdateSenderId({
+    key,
+    update,
+    senderId: explicitSenderId,
+    lidToPhone,
+  });
   const pollId = key?.id
     || update?.pollUpdates?.[0]?.pollCreationMessageKey?.id
     || update?.pollUpdates?.[0]?.pollUpdateMessageKey?.id
@@ -504,7 +516,7 @@ async function startSocket() {
     },
   });
 
-  sock.ev.on('creds.update', () => { saveCreds(); lidToPhone = buildLidMap(); });
+  sock.ev.on('creds.update', () => { saveCreds(); lidToPhone = { ...lidToPhone, ...buildLidMap() }; });
   // Before the socket opens: the offline backlog's first <status> stanza arrives right after login.
   installStatusAck(sock);
 
@@ -683,7 +695,11 @@ async function startSocket() {
       // lid-mapping file yet (#63415, #72529) and is the identity Python sees, so first
       // contacts key the same session they will once the mapping exists.
       const senderAltId = normalizeWhatsAppId(msg.key.participantAlt || msg.key.remoteJidAlt || '');
-      const resolvedSenderId = senderAltId.endsWith('@s.whatsapp.net') ? senderAltId : senderId;
+      const normalizedRawSenderId = normalizeWhatsAppId(senderId);
+      if (normalizedRawSenderId.endsWith('@lid') && senderAltId.endsWith('@s.whatsapp.net')) {
+        lidToPhone[normalizedRawSenderId.replace(/@.*/, '')] = senderAltId.replace(/@.*/, '');
+      }
+      const resolvedSenderId = resolveWhatsAppSenderId(senderId, senderAltId, lidToPhone);
       const isGroup = chatId.endsWith('@g.us');
       const senderNumber = resolvedSenderId.replace(/@.*/, '');
       emitDebugEvent({
@@ -863,10 +879,11 @@ async function startSocket() {
           aggregation,
         });
         enqueuePollUpdateEvent({
-          key: { ...pollKey, remoteJid: pollKey.remoteJid || chatId, participant: pollKey.participant || senderId },
+          key: { ...pollKey, remoteJid: pollKey.remoteJid || chatId, participant: resolvedSenderId },
           update: { pollUpdates },
           selectedOptions,
           aggregation,
+          senderId: resolvedSenderId,
         });
         continue;
       }
